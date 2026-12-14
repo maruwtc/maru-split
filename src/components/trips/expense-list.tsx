@@ -60,6 +60,14 @@ export function ExpenseList({
                 const cat = categoryById(e.category)
                 const Icon = cat.icon
                 const payer = membersById.get(e.paid_by)
+                const participants = e.expense_splits
+                  .map((s) => membersById.get(s.member_id))
+                  .filter((member) => member !== undefined)
+                const participantNames = participants.map((m) => m.display_name).join(", ")
+                const splitCount = e.expense_splits.length
+                const splitLabel = splitCount === membersById.size
+                  ? "everyone"
+                  : `${splitCount} ${splitCount === 1 ? "person" : "people"}`
                 const mySplit = myMemberId ? e.expense_splits.find((s) => s.member_id === myMemberId) : undefined
                 const myShare = Number(mySplit?.share ?? 0)
                 const iPaid = myMemberId === e.paid_by
@@ -89,6 +97,14 @@ export function ExpenseList({
                 const isForeign = e.currency !== trip.base_currency
                 const isNote = Number(e.amount) === 0
                 const actor = iPaid ? "You" : payer?.display_name ?? "Someone"
+                let splitStatus = splitLabel
+                if (e.is_refund && others.length > 0 && !allSettled) {
+                  splitStatus = `${settledCount}/${others.length} returned`
+                } else if (refund > 0) {
+                  splitStatus = netAmount === 0 ? "Fully refunded" : `Refund ${formatMoney(refund, e.currency)}`
+                } else if (settledCount > 0 && settledCount < others.length) {
+                  splitStatus = `${settledCount}/${others.length} settled`
+                }
                 return (
                   <li key={e.id}>
                     <button
@@ -117,22 +133,34 @@ export function ExpenseList({
                               {actor}
                               {e.notes ? ` · ${e.notes}` : ""}
                             </span>
-                          ) : e.is_refund ? (
-                            <span className="truncate">
-                              Refund · {actor} received
-                              {others.length > 0 && !allSettled ? ` · ${settledCount}/${others.length} returned` : ""}
-                            </span>
                           ) : (
-                          <span className="truncate">
-                            {actor} paid ·{" "}
-                            {refund > 0
-                              ? netAmount === 0 ? "Fully refunded" : `Refund ${formatMoney(refund, e.currency)}`
-                              : settledCount > 0 && settledCount < others.length
-                                ? `${settledCount}/${others.length} settled`
-                                : e.expense_splits.length === membersById.size
-                                  ? "everyone"
-                                  : `${e.expense_splits.length} ${e.expense_splits.length === 1 ? "person" : "people"}`}
-                          </span>
+                            <>
+                              <span className="truncate">
+                                {e.is_refund ? `Refund · ${actor} received` : `${actor} paid`}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              {participants.length > 0 ? (
+                                <span
+                                  role="img"
+                                  aria-label={`Involved: ${participantNames}`}
+                                  title={participantNames}
+                                  className="inline-flex shrink-0 -space-x-1.5"
+                                >
+                                  {participants.slice(0, 3).map((member) => (
+                                    <MemberAvatar
+                                      key={member.id}
+                                      member={member}
+                                      className={cn(
+                                        "size-4 [&_[data-slot=avatar-fallback]]:text-[8px]",
+                                        participants.length > 1 && "ring-1 ring-card",
+                                        allSettled && "grayscale"
+                                      )}
+                                    />
+                                  ))}
+                                </span>
+                              ) : null}
+                              <span className="truncate">{splitStatus}</span>
+                            </>
                           )}
                         </span>
                       </span>
