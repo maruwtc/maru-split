@@ -1,7 +1,10 @@
-import type { NextRequest } from "next/server"
+import { NextResponse, type NextRequest } from "next/server"
 import { updateSession } from "@/lib/supabase/proxy"
 
 export async function proxy(request: NextRequest) {
+  // The cron route verifies Vercel's bearer token directly.
+  if (request.nextUrl.pathname === "/api/cron/supabase") return NextResponse.next()
+
   return updateSession(request)
 }
 

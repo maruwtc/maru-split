@@ -46,8 +46,11 @@ Import the repo in Vercel (framework preset: Next.js) and add these environment 
 | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | `https://<project-ref>.supabase.co` |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | publishable key (`NEXT_PUBLIC_SUPABASE_ANON_KEY` also works) |
+| `CRON_SECRET` | random secret for the scheduled Supabase check (`openssl rand -hex 32`) |
 
-You can also use the Vercel ↔ Supabase marketplace integration, which sets these automatically.
+The Vercel ↔ Supabase marketplace integration can set the Supabase URL and key automatically.
+
+Set `CRON_SECRET` for Production in Vercel before deploying. Vercel runs three daily checks, roughly eight hours apart. Each check makes a read-only request to the Supabase Data API with the app's public key. Confirm a `204` response in the Vercel cron logs after deployment. Supabase may still pause a Free project when activity is low. [Supabase project pausing](https://supabase.com/docs/guides/platform/free-project-pausing)
 
 ## Project structure
 
