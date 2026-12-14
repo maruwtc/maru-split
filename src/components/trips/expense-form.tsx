@@ -646,12 +646,12 @@ export function ExpenseForm({
                   aria-pressed={on}
                   className={cn(
                     "flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-sm transition",
-                    on ? "border-positive/40 bg-positive/10 text-positive" : "text-muted-foreground hover:bg-muted"
+                    on ? "bg-muted text-muted-foreground hover:bg-muted/70" : "text-muted-foreground hover:bg-muted"
                   )}
                 >
-                  <MemberAvatar member={m} className="size-6" />
-                  {m.display_name}
-                  {isRefund ? <span className="tabular-nums">{formatMoney(shares[id], currency)}</span> : null}
+                  <MemberAvatar member={m} className={cn("size-6", on && "grayscale")} />
+                  <span className={cn(on && "line-through")}>{m.display_name}</span>
+                  {isRefund ? <span className={cn("tabular-nums", on && "line-through")}>{formatMoney(shares[id], currency)}</span> : null}
                   {settling === id ? <Loader2 className="size-3.5 animate-spin" /> : on ? <Check className="size-3.5" /> : null}
                 </button>
               )

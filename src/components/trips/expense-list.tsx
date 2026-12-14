@@ -63,7 +63,7 @@ export function ExpenseList({
                 const mySplit = myMemberId ? e.expense_splits.find((s) => s.member_id === myMemberId) : undefined
                 const myShare = Number(mySplit?.share ?? 0)
                 const iPaid = myMemberId === e.paid_by
-                const others = e.expense_splits.filter((s) => s.member_id !== e.paid_by && (!e.is_refund || Number(s.share) > 0))
+                const others = e.expense_splits.filter((s) => s.member_id !== e.paid_by && Number(s.share) > 0)
                 const settledCount = others.filter((s) => s.settled_at).length
                 const refund = Number(e.refund_amount ?? 0)
                 const netAmount = fromCents(toCents(Number(e.amount)) - toCents(refund))
@@ -83,6 +83,9 @@ export function ExpenseList({
                     ? others.filter((s) => !s.settled_at).reduce((t, s) => t + Number(s.share), 0)
                     : mySplit && !mySplit.settled_at ? -myShare : 0
                 const myNet = e.is_refund ? -net : net
+                const mySideSettled = !iPaid && myShare > 0 && Boolean(mySplit?.settled_at) && myNet === 0
+                const myAdjustedShare = outstanding?.find((s) => s.memberId === myMemberId)?.shareCents
+                const settledLabel = e.is_refund ? "Returned" : "Settled"
                 const isForeign = e.currency !== trip.base_currency
                 const isNote = Number(e.amount) === 0
                 const actor = iPaid ? "You" : payer?.display_name ?? "Someone"
@@ -91,24 +94,24 @@ export function ExpenseList({
                     <button
                       type="button"
                       onClick={() => onSelect(e)}
-                      className={cn(
-                        "flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-muted/50 active:bg-muted md:px-4",
-                        allSettled && refund === 0 && "opacity-60"
-                      )}
+                      className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-muted/50 active:bg-muted md:px-4"
                     >
                       <span
                         className={cn(
                           "grid size-10 shrink-0 place-items-center rounded-xl",
-                          isNote ? "bg-yellow-400/20 text-yellow-700 dark:text-yellow-400"
-                            : e.is_refund ? "bg-positive/15 text-positive" : cat.className
+                          allSettled ? "bg-muted text-muted-foreground"
+                            : isNote ? "bg-yellow-400/20 text-yellow-700 dark:text-yellow-400"
+                              : e.is_refund ? "bg-positive/15 text-positive" : cat.className
                         )}
                       >
                         {isNote ? <StickyNote className="size-5" /> : e.is_refund ? <Undo2 className="size-5" /> : <Icon className="size-5" />}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{e.description}</span>
+                        <span className={cn("block truncate font-medium", allSettled && "text-muted-foreground line-through")}>
+                          {e.description}
+                        </span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                          {payer ? <MemberAvatar member={payer} className="size-4 [&_[data-slot=avatar-fallback]]:text-[8px]" /> : null}
+                          {payer ? <MemberAvatar member={payer} className={cn("size-4 [&_[data-slot=avatar-fallback]]:text-[8px]", allSettled && "grayscale")} /> : null}
                           {isNote ? (
                             <span className="truncate">
                               {actor}
@@ -137,12 +140,24 @@ export function ExpenseList({
                         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Note</span>
                       ) : (
                       <span className="shrink-0 text-right">
-                        <span className={cn("block font-semibold tabular-nums", e.is_refund && "text-positive")}>
+                        <span className={cn(
+                          "block font-semibold tabular-nums",
+                          allSettled ? "text-muted-foreground line-through" : e.is_refund && "text-positive"
+                        )}>
                           {formatMoney(e.is_refund ? -netAmount : netAmount, e.currency)}
                         </span>
                         {allSettled ? (
-                          <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-positive/15 px-2 py-0.5 text-[11px] font-medium text-positive">
-                            <Check className="size-3" /> {e.is_refund ? "Returned" : "Settled"}
+                          <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            <Check className="size-3" /> {settledLabel}
+                          </span>
+                        ) : mySideSettled ? (
+                          <span className="block text-xs tabular-nums text-muted-foreground">
+                            {settledLabel}{" "}
+                            <span className="line-through">
+                              {myAdjustedShare === undefined
+                                ? formatMoney(myShare, e.currency)
+                                : formatMoney(fromCents(myAdjustedShare), trip.base_currency)}
+                            </span>
                           </span>
                         ) : myMemberId && Math.abs(myNet) >= 0.005 ? (
                           <span className={cn("block text-xs tabular-nums", myNet > 0 ? "text-positive" : "text-negative")}>
