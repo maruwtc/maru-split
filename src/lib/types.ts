@@ -44,6 +44,8 @@ export interface Expense {
   base_amount?: number | null
   /** Cumulative merchant refund in the expense currency. */
   refund_amount?: number
+  /** A separate credit received by paid_by and shared with the split members. */
+  is_refund?: boolean
   paid_by: string
   split_mode: SplitMode
   spent_at: string

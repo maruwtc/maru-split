@@ -103,7 +103,7 @@ export function ImportDialog({
 
   const memberByKey = useMemo(() => new Map(members.map((m) => [nameKey(m.display_name), m])), [members])
   const existingKeys = useMemo(
-    () => new Set(expenses.map((e) => `${e.spent_at}|${Number(e.amount).toFixed(2)}|${e.description.trim().toLowerCase()}`)),
+    () => new Set(expenses.filter((e) => !e.is_refund).map((e) => `${e.spent_at}|${Number(e.amount).toFixed(2)}|${e.description.trim().toLowerCase()}`)),
     [expenses]
   )
   const isDuplicate = (r: ParsedRow) => existingKeys.has(`${r.date}|${r.amount.toFixed(2)}|${r.description.trim().toLowerCase()}`)

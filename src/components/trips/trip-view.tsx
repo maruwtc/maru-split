@@ -45,8 +45,7 @@ export function TripView({
   currentUserId: string
 }) {
   const router = useRouter()
-  const [formOpen, setFormOpen] = useState(false)
-  const [editing, setEditing] = useState<Expense | null>(null)
+  const [entryForm, setEntryForm] = useState<{ expense?: Expense; refund?: boolean; source?: Expense } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [filter, setFilter] = useState<string | null>(null)
@@ -64,18 +63,24 @@ export function TripView({
   const myBalance = balances.find((b) => b.memberId === myMemberId)
 
   const total = expenses.reduce((s, e) => s + netBaseTotal(e), 0)
+  const refundCount = expenses.filter((e) => e.is_refund).length
+  const expenseCount = expenses.filter((e) => !e.is_refund && Number(e.amount) > 0).length
+  const noteCount = expenses.length - expenseCount - refundCount
+  const formIsRefund = entryForm?.refund || entryForm?.expense?.is_refund
   const filtered = filter
     ? expenses.filter((e) => e.paid_by === filter || e.expense_splits.some((s) => s.member_id === filter))
     : expenses
 
   function openNew() {
-    setEditing(null)
-    setFormOpen(true)
+    setEntryForm({})
+  }
+
+  function openRefund(source?: Expense) {
+    setEntryForm({ refund: true, source })
   }
 
   function openEdit(e: Expense) {
-    setEditing(e)
-    setFormOpen(true)
+    setEntryForm({ expense: e })
   }
 
   function exportCsv() {
@@ -83,25 +88,31 @@ export function TripView({
     const header = [
       "Date", "Description", "Category", "Amount", "Currency", "FX rate", `Amount (${trip.base_currency})`, "Paid by",
       ...members.map((m) => `${m.display_name} share`),
-      "Refund", "Net amount", `Net amount (${trip.base_currency})`,
+      "Refund", "Net amount", `Net amount (${trip.base_currency})`, "Type", "Refund received by",
     ]
-    const rows = [...expenses].reverse().map((e) => [
-      formatDate(e.spent_at),
-      e.description,
-      categoryById(e.category).label,
-      Number(e.amount).toFixed(2),
-      e.currency,
-      e.fx_rate,
-      baseTotal(e).toFixed(2),
-      membersById.get(e.paid_by)?.display_name ?? "",
-      ...members.map((m) => {
-        const s = e.expense_splits.find((x) => x.member_id === m.id)
-        return s ? Number(s.share).toFixed(2) : ""
-      }),
-      Number(e.refund_amount ?? 0).toFixed(2),
-      fromCents(toCents(Number(e.amount)) - toCents(Number(e.refund_amount ?? 0))).toFixed(2),
-      netBaseTotal(e).toFixed(2),
-    ])
+    const rows = [...expenses].reverse().map((e) => {
+      const direction = e.is_refund ? -1 : 1
+      const memberName = membersById.get(e.paid_by)?.display_name ?? ""
+      return [
+        formatDate(e.spent_at),
+        e.description,
+        categoryById(e.category).label,
+        (direction * Number(e.amount)).toFixed(2),
+        e.currency,
+        e.fx_rate,
+        (direction * baseTotal(e)).toFixed(2),
+        e.is_refund ? "" : memberName,
+        ...members.map((m) => {
+          const s = e.expense_splits.find((x) => x.member_id === m.id)
+          return s ? (direction * Number(s.share)).toFixed(2) : ""
+        }),
+        Number(e.refund_amount ?? 0).toFixed(2),
+        (direction * fromCents(toCents(Number(e.amount)) - toCents(Number(e.refund_amount ?? 0)))).toFixed(2),
+        netBaseTotal(e).toFixed(2),
+        e.is_refund ? "Refund" : Number(e.amount) > 0 ? "Expense" : "Note",
+        e.is_refund ? memberName : "",
+      ]
+    })
     const csv = [header, ...rows].map((r) => r.map(esc).join(",")).join("\n")
     const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" })
     const a = document.createElement("a")
@@ -194,6 +205,9 @@ export function TripView({
         </Button>
         <span className="text-2xl">{trip.emoji}</span>
         <h1 className="min-w-0 flex-1 truncate text-xl font-bold tracking-tight md:text-2xl">{trip.name}</h1>
+        <Button onClick={() => openRefund()} variant="outline" aria-label="Add refund" className="shrink-0">
+          <Plus /> Refund
+        </Button>
         <Button onClick={openNew} className="hidden lg:inline-flex">
           <Plus /> Add expense
         </Button>
@@ -221,11 +235,9 @@ export function TripView({
           <div className="text-xs text-muted-foreground">Trip total</div>
           <div className="mt-1 text-lg font-semibold tabular-nums md:text-2xl">{formatMoney(total, trip.base_currency)}</div>
           <div className="text-xs text-muted-foreground">
-            {(() => {
-              const n = expenses.filter((e) => Number(e.amount) > 0).length
-              const notes = expenses.length - n
-              return `${n} ${n === 1 ? "expense" : "expenses"}${notes ? ` · ${notes} ${notes === 1 ? "note" : "notes"}` : ""}`
-            })()}
+            {expenseCount} {expenseCount === 1 ? "expense" : "expenses"}
+            {refundCount ? ` · ${refundCount} ${refundCount === 1 ? "refund" : "refunds"}` : ""}
+            {noteCount ? ` · ${noteCount} ${noteCount === 1 ? "note" : "notes"}` : ""}
           </div>
         </div>
         <div className="rounded-2xl border bg-card p-4">
@@ -281,22 +293,31 @@ export function TripView({
         badges={{ balances: transfers.length }}
       />
 
-      <ResponsiveDialog open={formOpen} onOpenChange={setFormOpen} title={editing ? "Edit expense" : "Add expense"} flush>
-        {formOpen ? (
+      <ResponsiveDialog
+        open={entryForm !== null}
+        onOpenChange={(open) => { if (!open) setEntryForm(null) }}
+        title={`${entryForm?.expense ? "Edit" : "Add"} ${formIsRefund ? "refund" : "expense"}`}
+        flush
+      >
+        {entryForm ? (
           <ExpenseForm
-            key={editing?.id ?? "new"}
+            key={entryForm.expense?.id ?? (formIsRefund ? "new-refund" : "new-expense")}
             trip={trip}
             members={members}
-            expense={editing}
+            expense={entryForm.expense}
+            isRefund={formIsRefund}
+            refundSource={entryForm.source}
             defaultPayer={myMemberId ?? undefined}
             defaultCurrency={lastCurrency}
             onDone={(saved) => {
-              setFormOpen(false)
+              setEntryForm(null)
+              if (saved && formIsRefund) setTab("expenses")
               if (saved) router.refresh()
             }}
             onCurrencyUsed={setLastCurrency}
             onMemberAdded={() => router.refresh()}
             onSettledChange={() => router.refresh()}
+            onAddRefund={openRefund}
           />
         ) : null}
       </ResponsiveDialog>

@@ -1,7 +1,7 @@
 "use client"
 
 import { formatDay } from "@/lib/date"
-import { Check, Receipt, StickyNote } from "lucide-react"
+import { Check, Receipt, StickyNote, Undo2 } from "lucide-react"
 import { MemberAvatar } from "@/components/member-avatar"
 import { expenseBalance } from "@/lib/balances"
 import { categoryById } from "@/lib/categories"
@@ -63,7 +63,7 @@ export function ExpenseList({
                 const mySplit = myMemberId ? e.expense_splits.find((s) => s.member_id === myMemberId) : undefined
                 const myShare = Number(mySplit?.share ?? 0)
                 const iPaid = myMemberId === e.paid_by
-                const others = e.expense_splits.filter((s) => s.member_id !== e.paid_by)
+                const others = e.expense_splits.filter((s) => s.member_id !== e.paid_by && (!e.is_refund || Number(s.share) > 0))
                 const settledCount = others.filter((s) => s.settled_at).length
                 const refund = Number(e.refund_amount ?? 0)
                 const netAmount = fromCents(toCents(Number(e.amount)) - toCents(refund))
@@ -73,7 +73,7 @@ export function ExpenseList({
                   ? outstanding.every((s) => s.memberId === e.paid_by || s.shareCents === s.paidBackCents)
                   : settledCount === others.length)
                 // What's still outstanding for me on this expense.
-                const myNet = outstanding
+                const net = outstanding
                   ? fromCents(outstanding.reduce((sum, s) => {
                     if (s.memberId === e.paid_by) return sum
                     if (iPaid) return sum + s.shareCents - s.paidBackCents
@@ -82,8 +82,10 @@ export function ExpenseList({
                   : iPaid
                     ? others.filter((s) => !s.settled_at).reduce((t, s) => t + Number(s.share), 0)
                     : mySplit && !mySplit.settled_at ? -myShare : 0
+                const myNet = e.is_refund ? -net : net
                 const isForeign = e.currency !== trip.base_currency
                 const isNote = Number(e.amount) === 0
+                const actor = iPaid ? "You" : payer?.display_name ?? "Someone"
                 return (
                   <li key={e.id}>
                     <button
@@ -97,10 +99,11 @@ export function ExpenseList({
                       <span
                         className={cn(
                           "grid size-10 shrink-0 place-items-center rounded-xl",
-                          isNote ? "bg-yellow-400/20 text-yellow-700 dark:text-yellow-400" : cat.className
+                          isNote ? "bg-yellow-400/20 text-yellow-700 dark:text-yellow-400"
+                            : e.is_refund ? "bg-positive/15 text-positive" : cat.className
                         )}
                       >
-                        {isNote ? <StickyNote className="size-5" /> : <Icon className="size-5" />}
+                        {isNote ? <StickyNote className="size-5" /> : e.is_refund ? <Undo2 className="size-5" /> : <Icon className="size-5" />}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{e.description}</span>
@@ -108,12 +111,17 @@ export function ExpenseList({
                           {payer ? <MemberAvatar member={payer} className="size-4 [&_[data-slot=avatar-fallback]]:text-[8px]" /> : null}
                           {isNote ? (
                             <span className="truncate">
-                              {iPaid ? "You" : payer?.display_name ?? "Someone"}
+                              {actor}
                               {e.notes ? ` · ${e.notes}` : ""}
+                            </span>
+                          ) : e.is_refund ? (
+                            <span className="truncate">
+                              Refund · {actor} received
+                              {others.length > 0 && !allSettled ? ` · ${settledCount}/${others.length} returned` : ""}
                             </span>
                           ) : (
                           <span className="truncate">
-                            {iPaid ? "You" : payer?.display_name ?? "Someone"} paid ·{" "}
+                            {actor} paid ·{" "}
                             {refund > 0
                               ? netAmount === 0 ? "Fully refunded" : `Refund ${formatMoney(refund, e.currency)}`
                               : settledCount > 0 && settledCount < others.length
@@ -129,14 +137,16 @@ export function ExpenseList({
                         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Note</span>
                       ) : (
                       <span className="shrink-0 text-right">
-                        <span className="block font-semibold tabular-nums">{formatMoney(netAmount, e.currency)}</span>
+                        <span className={cn("block font-semibold tabular-nums", e.is_refund && "text-positive")}>
+                          {formatMoney(e.is_refund ? -netAmount : netAmount, e.currency)}
+                        </span>
                         {allSettled ? (
                           <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-positive/15 px-2 py-0.5 text-[11px] font-medium text-positive">
-                            <Check className="size-3" /> Settled
+                            <Check className="size-3" /> {e.is_refund ? "Returned" : "Settled"}
                           </span>
                         ) : myMemberId && Math.abs(myNet) >= 0.005 ? (
                           <span className={cn("block text-xs tabular-nums", myNet > 0 ? "text-positive" : "text-negative")}>
-                            {myNet > 0 ? (adjusted ? "you are owed " : "you lent ") : "you owe "}
+                            {myNet > 0 ? (adjusted || e.is_refund ? "you are owed " : "you lent ") : e.is_refund ? "to return " : "you owe "}
                             {formatMoney(Math.abs(myNet), adjusted ? trip.base_currency : e.currency)}
                           </span>
                         ) : isForeign ? (

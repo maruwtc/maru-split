@@ -14,7 +14,7 @@ export default async function TripsPage() {
 
   const { data: trips } = await supabase
     .from("trips")
-    .select("id, name, emoji, base_currency, start_date, end_date, created_at, trip_members(count), expenses(amount, fx_rate, base_amount, refund_amount)")
+    .select("id, name, emoji, base_currency, start_date, end_date, created_at, trip_members(count), expenses(amount, fx_rate, base_amount, refund_amount, is_refund)")
     .order("start_date", { ascending: false, nullsFirst: true })
     .order("created_at", { ascending: false })
 

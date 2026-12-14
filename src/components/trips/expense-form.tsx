@@ -17,7 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { MemberAvatar } from "@/components/member-avatar"
 import { CurrencySelect } from "./currency-select"
 import { CATEGORIES } from "@/lib/categories"
-import { formatMoney, fromCents, rateFor, refundRatio, toCents } from "@/lib/money"
+import { baseTotal, formatMoney, fromCents, rateFor, refundRatio, toCents } from "@/lib/money"
 import { computeShares } from "@/lib/split"
 import { createClient } from "@/lib/supabase/client"
 import type { Expense, Member, SplitMode, Trip } from "@/lib/types"
@@ -32,22 +32,28 @@ export function ExpenseForm({
   trip,
   members: baseMembers,
   expense,
+  isRefund = false,
+  refundSource,
   defaultPayer,
   defaultCurrency,
   onDone,
   onCurrencyUsed,
   onMemberAdded,
   onSettledChange,
+  onAddRefund,
 }: {
   trip: Trip
   members: Member[]
   expense?: Expense | null
+  isRefund?: boolean
+  refundSource?: Expense
   defaultPayer?: string
   defaultCurrency?: string
   onDone: (saved: boolean) => void
   onCurrencyUsed?: (currency: string) => void
   onMemberAdded?: () => void
   onSettledChange?: () => void
+  onAddRefund?: (expense: Expense) => void
 }) {
   // On phones, don't pop the keyboard while the sheet is opening — it shoves the sheet up.
   const isDesktop = useIsDesktop()
@@ -62,26 +68,28 @@ export function ExpenseForm({
     [trip.base_currency, trip.fx_rates]
   )
 
+  const initial = expense ?? refundSource
   const [amount, setAmount] = useState(expense ? String(expense.amount) : "")
   const [refund, setRefund] = useState(expense?.refund_amount ? String(expense.refund_amount) : "")
-  const [currency, setCurrency] = useState(expense?.currency ?? defaultCurrency ?? currencyOptions[0])
-  const [fxRate, setFxRate] = useState(
-    String(expense?.fx_rate ?? rateFor(currency, trip.base_currency, trip.fx_rates))
-  )
-  const [description, setDescription] = useState(expense?.description ?? "")
-  const [category, setCategory] = useState(expense?.category ?? "food")
-  const [paidBy, setPaidBy] = useState(expense?.paid_by ?? defaultPayer ?? baseMembers[0]?.id)
+  const [currency, setCurrency] = useState(initial?.currency ?? defaultCurrency ?? currencyOptions[0])
+  const [fxRate, setFxRate] = useState(() => {
+    const rate = refundSource ? roundRate(baseTotal(refundSource) / Number(refundSource.amount)) : expense?.fx_rate
+    return String(rate ?? rateFor(currency, trip.base_currency, trip.fx_rates))
+  })
+  const [description, setDescription] = useState(initial?.description ?? "")
+  const [category, setCategory] = useState(initial?.category ?? "food")
+  const [paidBy, setPaidBy] = useState(initial?.paid_by ?? defaultPayer ?? baseMembers[0]?.id)
   const [spentAt, setSpentAt] = useState(expense?.spent_at ?? today())
   // "auto": use that day's market rate; "manual": keep what's typed / stored.
-  const [rateMode, setRateMode] = useState<"auto" | "manual">(expense ? "manual" : "auto")
+  const [rateMode, setRateMode] = useState<"auto" | "manual">(initial ? "manual" : "auto")
   // Final amount actually charged in the trip currency (bank statement), optional.
   const [baseAmount, setBaseAmount] = useState(expense?.base_amount ? String(expense.base_amount) : "")
   const [showBase, setShowBase] = useState(Boolean(expense?.base_amount))
   const [dayRate, setDayRate] = useState<{ key: string; info: DayRate | null } | null>(null)
   const [notes, setNotes] = useState(expense?.notes ?? "")
-  const [mode, setMode] = useState<SplitMode>(expense?.split_mode ?? "equal")
+  const [mode, setMode] = useState<SplitMode>(refundSource ? "exact" : expense?.split_mode ?? "equal")
   const [selected, setSelected] = useState<string[]>(
-    expense ? expense.expense_splits.map((s) => s.member_id) : baseMembers.map((m) => m.id)
+    initial ? initial.expense_splits.map((s) => s.member_id) : baseMembers.map((m) => m.id)
   )
   const [inputs, setInputs] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {}
@@ -103,7 +111,8 @@ export function ExpenseForm({
   const refundChanged = refundAmount !== previousRefund
   const netAmount = fromCents(toCents(amountNum) - toCents(refundAmount))
   // No amount → a note / remark: no split, no effect on balances.
-  const isNote = amountNum <= 0
+  const isNote = !isRefund && amountNum <= 0
+  const entryName = isRefund ? "Refund" : "Expense"
   const orderedSelected = members.map((m) => m.id).filter((id) => selected.includes(id))
   const numericInputs = Object.fromEntries(
     orderedSelected.map((id) => [id, inputs[id] === undefined || inputs[id] === "" ? (mode === "shares" ? 1 : 0) : Number(inputs[id])])
@@ -117,6 +126,14 @@ export function ExpenseForm({
   const statementDiff = statementSet ? Math.round((Number(baseAmount) - estimated) * 100) / 100 : 0
   const rateKey = `${currency}|${spentAt}`
   const rateLoading = isForeign && rateMode === "auto" && dayRate?.key !== rateKey
+  const returnDetailsChanged = isRefund && expense && (
+    expense.paid_by !== paidBy || expense.currency !== currency ||
+    Number(expense.fx_rate) !== (isForeign ? Number(fxRate) : 1) ||
+    Number(expense.base_amount ?? 0) !== (statementSet ? Number(baseAmount) : 0) ||
+    expense.expense_splits.length !== orderedSelected.length ||
+    expense.expense_splits.some((s) => Number(s.share) !== shares[s.member_id])
+  )
+  const settlementDisabled = !!settling || refundChanged || returnDetailsChanged || saving || deleting
 
   useEffect(() => {
     if (!isForeign || rateMode !== "auto" || !spentAt) return
@@ -137,6 +154,16 @@ export function ExpenseForm({
     if (isForeign) setRateMode("auto")
   }
 
+  function changeAmount(value: string) {
+    setAmount(value)
+    if (!refundSource || mode !== "exact") return
+
+    const weights = Object.fromEntries(refundSource.expense_splits.map((s) => [s.member_id, Number(s.share)]))
+    const selectedWeights = Object.fromEntries(orderedSelected.map((id) => [id, weights[id] ?? 0]))
+    const scaled = computeShares(Number(value), "shares", orderedSelected, selectedWeights)
+    setInputs(Object.fromEntries(Object.entries(scaled).map(([id, share]) => [id, String(share)])))
+  }
+
   function toggleMember(id: string) {
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
   }
@@ -147,8 +174,7 @@ export function ExpenseForm({
     setRateMode("auto")
   }
 
-  // People who owe the payer on this expense.
-  const debtors = orderedSelected.filter((id) => id !== paidBy)
+  const counterparties = orderedSelected.filter((id) => id !== paidBy && (!isRefund || shares[id] > 0))
   const savedSplitIds = new Set((expense?.expense_splits ?? []).map((s) => s.member_id))
 
   /** Toggle "paid back". On a saved expense this is stored right away — anyone in the trip can do it. */
@@ -176,18 +202,23 @@ export function ExpenseForm({
       return toast.error(error.message)
     }
     const name = (id: string) => members.find((m) => m.id === id)?.display_name ?? "Someone"
-    toast.success(
-      ids.length > 1
-        ? value ? "Marked as settled" : "Marked as not settled"
-        : value ? `${name(ids[0])} paid back` : `${name(ids[0])} not paid back yet`
-    )
+    if (isRefund) {
+      toast.success(value ? "Refund shares marked returned" : "Refund return undone")
+    } else {
+      toast.success(
+        ids.length > 1
+          ? value ? "Marked as settled" : "Marked as not settled"
+          : value ? `${name(ids[0])} paid back` : `${name(ids[0])} not paid back yet`
+      )
+    }
     onSettledChange?.()
   }
 
   async function save(e: React.FormEvent) {
     e.preventDefault()
     if (!description.trim()) return toast.error(isNote ? "Write the note" : "Add a description")
-    if (!paidBy) return toast.error(isNote ? "Choose who added it" : "Choose who paid")
+    if (isRefund && !(amountNum > 0)) return toast.error("Enter a refund amount")
+    if (!paidBy) return toast.error(isNote ? "Choose who added it" : isRefund ? "Choose who received the refund" : "Choose who paid")
     if (!Number.isFinite(refundAmount) || refundAmount < 0 || refundAmount > amountNum) {
       return toast.error("Refund must be between zero and the expense amount")
     }
@@ -198,7 +229,7 @@ export function ExpenseForm({
 
     setSaving(true)
     const supabase = createClient()
-    const { error } = await supabase.rpc("save_expense", {
+    const params = {
       p_trip_id: trip.id,
       p_expense_id: expense?.id ?? null,
       p_description: description.trim(),
@@ -207,8 +238,6 @@ export function ExpenseForm({
       p_currency: currency,
       p_fx_rate: rate,
       p_base_amount: isForeign && !isNote && Number(baseAmount) > 0 ? Number(baseAmount) : null,
-      p_refund_amount: refundChanged ? refundAmount : null,
-      p_previous_refund_amount: expense ? previousRefund : null,
       p_paid_by: paidBy,
       p_split_mode: mode,
       p_spent_at: spentAt,
@@ -219,13 +248,22 @@ export function ExpenseForm({
         weight: mode === "shares" ? numericInputs[id] : null,
         settled: id !== paidBy && savedSplitIds.has(id) && expense?.paid_by === paidBy
           ? null
-          : id !== paidBy && settled.has(id),
+          : id !== paidBy && settled.has(id) && (!isRefund || !expense || expense.paid_by === paidBy),
       })),
-    })
+    }
+    const { error } = await (isRefund
+      ? supabase.rpc("save_refund", params)
+      : supabase.rpc("save_expense", {
+        ...params,
+        p_refund_amount: refundChanged ? refundAmount : null,
+        p_previous_refund_amount: expense ? previousRefund : null,
+      }))
     setSaving(false)
     if (error) return toast.error(error.message)
     onCurrencyUsed?.(currency)
-    toast.success(refundChanged ? (refundAmount > 0 ? "Refund saved" : "Refund cleared") : expense ? "Expense updated" : "Expense added")
+    toast.success(refundChanged
+      ? refundAmount > 0 ? "Refund saved" : "Refund cleared"
+      : `${entryName} ${expense ? "updated" : "added"}`)
     onDone(true)
   }
 
@@ -236,7 +274,7 @@ export function ExpenseForm({
     const { error } = await createClient().from("expenses").delete().eq("id", expense.id)
     setDeleting(false)
     if (error) return toast.error(error.message)
-    toast.success("Expense deleted")
+    toast.success(`${entryName} deleted`)
     onDone(true)
   }
 
@@ -244,7 +282,7 @@ export function ExpenseForm({
     <form onSubmit={save} className="min-w-0 space-y-5">
       {/* Amount */}
       <div className="rounded-xl bg-muted/60 p-4">
-        <Label htmlFor="amount" className="text-xs text-muted-foreground">Amount</Label>
+        <Label htmlFor="amount" className="text-xs text-muted-foreground">{isRefund ? "Refund amount" : "Amount"}</Label>
         <div className="mt-1 flex items-center gap-2">
           <CurrencySelect value={currency} onChange={changeCurrency} options={currencyOptions} className="h-12 bg-background" />
           <Input
@@ -252,14 +290,20 @@ export function ExpenseForm({
             type="number"
             inputMode="decimal"
             step="0.01"
-            min="0"
+            min={isRefund ? "0.01" : "0"}
+            required={isRefund}
             autoFocus={!expense && isDesktop}
             placeholder="0.00"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => changeAmount(e.target.value)}
             className="h-12 bg-background text-2xl font-semibold tabular-nums md:text-2xl"
           />
         </div>
+        {refundSource && currency === refundSource.currency ? (
+          <Button type="button" variant="link" className="mt-1 h-auto px-0 py-1 text-xs" onClick={() => changeAmount(String(refundSource.amount))}>
+            Use original amount ({formatMoney(Number(refundSource.amount), refundSource.currency)})
+          </Button>
+        ) : null}
         {isNote ? (
           <p className="mt-2 text-xs text-muted-foreground">No amount? It&apos;ll be saved as a note — handy for reminders and remarks.</p>
         ) : null}
@@ -317,7 +361,9 @@ export function ExpenseForm({
           showBase ? (
             <div className="mt-3 space-y-1.5 border-t pt-3">
               <Label htmlFor="base-amount" className="text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5"><Landmark className="size-3.5" /> Bank statement amount ({trip.base_currency})</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Landmark className="size-3.5" /> {isRefund ? "Bank statement refund" : "Bank statement amount"} ({trip.base_currency})
+                </span>
               </Label>
               <div className="flex items-center gap-2">
                 <Input
@@ -355,7 +401,9 @@ export function ExpenseForm({
                   . Balances use this amount.
                 </p>
               ) : (
-                <p className="text-xs text-muted-foreground">Use the exact amount charged — shares are scaled to match it.</p>
+                <p className="text-xs text-muted-foreground">
+                  {isRefund ? "Shares are scaled to the exact amount received." : "Use the exact amount charged — shares are scaled to match it."}
+                </p>
               )}
             </div>
           ) : (
@@ -370,7 +418,7 @@ export function ExpenseForm({
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium">Match bank statement</span>
                 <span className="block text-xs text-muted-foreground">
-                  Charged a different {trip.base_currency} amount? Enter the exact figure.
+                  {isRefund ? "Received" : "Charged"} a different {trip.base_currency} amount? Enter the exact figure.
                 </span>
               </span>
               <Plus className="size-4 shrink-0 text-muted-foreground" />
@@ -379,9 +427,15 @@ export function ExpenseForm({
         ) : null}
       </div>
 
-      {expense && (Number(expense.amount) > 0 || !isNote) ? (
+      {expense && !isRefund && Number(expense.amount) > 0 && onAddRefund ? (
+        <Button type="button" variant="outline" onClick={() => onAddRefund(expense)} disabled={saving || deleting || !!settling}>
+          <Plus /> Refund
+        </Button>
+      ) : null}
+
+      {previousRefund > 0 ? (
         <div className="space-y-2 rounded-xl border p-4">
-          <Label htmlFor="refund-amount">Refund total ({currency})</Label>
+          <Label htmlFor="refund-amount">Refund recorded on this expense ({currency})</Label>
           <div className="flex items-center gap-2">
             <Input
               id="refund-amount"
@@ -397,7 +451,7 @@ export function ExpenseForm({
               className="h-10 min-w-0 tabular-nums"
             />
             <Button type="button" variant="outline" onClick={() => setRefund(amount)} disabled={isNote}>
-              Full refund
+              Use full amount
             </Button>
           </div>
           <p id="refund-help" className="text-xs text-muted-foreground">
@@ -411,12 +465,12 @@ export function ExpenseForm({
 
       {/* Description + category */}
       <div className="space-y-2">
-        <Label htmlFor="description">What for?</Label>
+        <Label htmlFor="description">{isRefund ? "What was refunded?" : "What for?"}</Label>
         <Input
           id="description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="Dinner at the old town"
+          placeholder={isRefund ? "Hotel deposit" : "Dinner at the old town"}
           maxLength={200}
           className="h-11"
           required
@@ -446,7 +500,7 @@ export function ExpenseForm({
 
       {/* Paid by */}
       <div className="space-y-2">
-        <Label>{isNote ? "Added by" : "Paid by"}</Label>
+        <Label>{isNote ? "Added by" : isRefund ? "Received by" : "Paid by"}</Label>
         <div className="flex flex-wrap gap-2">
           {members.map((m) => {
             const active = paidBy === m.id
@@ -481,7 +535,7 @@ export function ExpenseForm({
       {!isNote ? (
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <Label>Split between</Label>
+          <Label>{isRefund ? "Share refund with" : "Split between"}</Label>
           <ToggleGroup
             type="single"
             size="sm"
@@ -564,22 +618,22 @@ export function ExpenseForm({
       ) : null}
 
       {/* Paid back */}
-      {!isNote && debtors.length > 0 ? (
+      {!isNote && counterparties.length > 0 ? (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <Label>Paid back</Label>
-            {debtors.every((id) => settled.has(id)) ? (
-              <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={() => setPaidBack(debtors, false)} disabled={!!settling || refundChanged || saving}>
-                Mark not settled
+            <Label>{isRefund ? "Refund returned" : "Paid back"}</Label>
+            {counterparties.every((id) => settled.has(id)) ? (
+              <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={() => setPaidBack(counterparties, false)} disabled={settlementDisabled}>
+                {isRefund ? "Undo all returns" : "Mark not settled"}
               </button>
             ) : (
-              <button type="button" className="text-xs font-medium hover:underline" onClick={() => setPaidBack(debtors, true)} disabled={!!settling || refundChanged || saving}>
-                {settling === "all" ? "Saving…" : "Mark all settled"}
+              <button type="button" className="text-xs font-medium hover:underline" onClick={() => setPaidBack(counterparties, true)} disabled={settlementDisabled}>
+                {settling === "all" ? "Saving…" : isRefund ? "Mark all returned" : "Mark all settled"}
               </button>
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            {debtors.map((id) => {
+            {counterparties.map((id) => {
               const m = members.find((x) => x.id === id)
               if (!m) return null
               const on = settled.has(id)
@@ -588,7 +642,7 @@ export function ExpenseForm({
                   key={id}
                   type="button"
                   onClick={() => setPaidBack([id], !on)}
-                  disabled={!!settling || refundChanged || saving}
+                  disabled={settlementDisabled}
                   aria-pressed={on}
                   className={cn(
                     "flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-sm transition",
@@ -597,13 +651,16 @@ export function ExpenseForm({
                 >
                   <MemberAvatar member={m} className="size-6" />
                   {m.display_name}
+                  {isRefund ? <span className="tabular-nums">{formatMoney(shares[id], currency)}</span> : null}
                   {settling === id ? <Loader2 className="size-3.5 animate-spin" /> : on ? <Check className="size-3.5" /> : null}
                 </button>
               )
             })}
           </div>
           <p className="text-xs text-muted-foreground">
-            {refundChanged ? "Save the refund before marking a repayment." : (
+            {isRefund ? (returnDetailsChanged
+              ? "Save your changes before marking a return."
+              : "Tap each person after their share is sent back as a separate payment.") : refundChanged ? "Save the refund before marking a repayment." : (
               <>
                 Tap a person once they&apos;ve paid {members.find((m) => m.id === paidBy)?.display_name ?? "the payer"} back for this.
                 {expense ? " Saved instantly — anyone on the trip can mark it." : ""}
@@ -628,13 +685,13 @@ export function ExpenseForm({
       {/* Action bar: stays pinned to the bottom of the sheet / dialog while scrolling */}
       <FormActionBar>
         {expense ? (
-          <Button type="button" variant="outline" size="lg" className="h-12" onClick={remove} disabled={deleting || saving} aria-label="Delete expense">
+          <Button type="button" variant="outline" size="lg" className="h-12" onClick={remove} disabled={deleting || saving || !!settling} aria-label={isRefund ? "Delete refund" : "Delete expense"}>
             {deleting ? <Loader2 className="animate-spin" /> : <Trash2 className="text-destructive" />}
           </Button>
         ) : null}
         <Button type="submit" size="lg" className="h-12 flex-1 text-base" disabled={saving || deleting || !!settling}>
           {saving ? <Loader2 className="animate-spin" /> : null}
-          {isNote ? (expense ? "Save note" : "Add note") : expense ? "Save changes" : "Add expense"}
+          {isNote ? (expense ? "Save note" : "Add note") : expense ? "Save changes" : isRefund ? "Add refund" : "Add expense"}
         </Button>
       </FormActionBar>
     </form>

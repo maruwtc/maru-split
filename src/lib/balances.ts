@@ -87,13 +87,14 @@ export function computeBalances(
   }
 
   for (const e of expenses) {
+    const direction = e.is_refund ? -1 : 1
     const { totalCents, splits } = expenseBalance(e)
-    paid.set(e.paid_by, (paid.get(e.paid_by) ?? 0) + totalCents)
+    paid.set(e.paid_by, (paid.get(e.paid_by) ?? 0) + direction * totalCents)
     for (const { memberId, shareCents, paidBackCents } of splits) {
-      owed.set(memberId, (owed.get(memberId) ?? 0) + shareCents)
+      owed.set(memberId, (owed.get(memberId) ?? 0) + direction * shareCents)
       if (paidBackCents > 0) {
-        adj.set(memberId, (adj.get(memberId) ?? 0) + paidBackCents)
-        adj.set(e.paid_by, (adj.get(e.paid_by) ?? 0) - paidBackCents)
+        adj.set(memberId, (adj.get(memberId) ?? 0) + direction * paidBackCents)
+        adj.set(e.paid_by, (adj.get(e.paid_by) ?? 0) - direction * paidBackCents)
       }
     }
   }

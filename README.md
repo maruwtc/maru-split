@@ -9,7 +9,7 @@ Split travel bills with friends. Log a spend, pick who paid and who it was for, 
 - **Google sign-in** via Supabase Auth
 - **Trips** with an emoji, dates, a settle-up currency (e.g. HKD) and exchange rates (e.g. 1 CNY = 1.08 HKD)
 - **Add expense:** amount + currency, description, category, **paid by** (tap a person), **split between** (tap people). Split **equally**, by **exact amounts** or by **shares**, with cent-exact rounding
-- **Refunds:** open an expense and enter the total refunded in its original currency, or tap **Full refund**. Trip spending and each person's share decrease proportionally, and recorded repayments count toward settle-up.
+- **Refunds:** tap **+ Refund** to record a credit or use the same button on an expense to copy its split. Mark each person's share returned after sending it back separately. Expense repayments and refund returns are tracked independently.
 - **Balances & settle up:** net balance per person and a minimal list of transfers. Tap **Paid** to record a repayment
 - **People:** add travellers who don't have an account yet. Share an invite link, and friends who sign in can claim their name so past expenses link to them
 - Filter expenses by person, export to CSV, dark mode
@@ -73,8 +73,8 @@ supabase/migrations/           # schema, RLS policies, RPCs (save_expense, join_
 
 - `trips`: base currency, `fx_rates` JSON, invite code
 - `trip_members`: a person on a trip. `user_id` is null until they join with Google
-- `expenses`: amount, currency, `fx_rate` to the base currency, `paid_by`, `split_mode`
-- `expense_splits`: per-person share (in the expense currency)
+- `expenses`: amount, currency, `fx_rate` to the base currency, `paid_by`, `split_mode`, `is_refund` for credits received by the selected person
+- `expense_splits`: per-person share in the entry currency and when it was paid back or returned
 - `settlements`: recorded repayments (in the base currency)
 
-Row-level security restricts every table to members of the trip. Expenses and their splits are saved together in one transaction through the `save_expense` RPC.
+Row-level security restricts every table to members of the trip. The `save_expense` and `save_refund` RPCs save each entry and its splits in one transaction.

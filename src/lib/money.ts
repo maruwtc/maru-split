@@ -26,6 +26,7 @@ interface ExpenseAmounts {
   fx_rate: number | string
   base_amount?: number | string | null
   refund_amount?: number | string
+  is_refund?: boolean
 }
 
 /** The original charge in the trip currency. */
@@ -45,6 +46,7 @@ export function netBaseCents(totalCents: number, ratio: number) {
 export function netBaseTotal(e: ExpenseAmounts) {
   const ratio = refundRatio(e)
   const total = baseTotal(e)
+  if (e.is_refund) return -fromCents(toCents(total))
   return ratio > 0 ? fromCents(netBaseCents(toCents(total), ratio)) : total
 }
 
