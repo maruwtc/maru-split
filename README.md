@@ -9,6 +9,7 @@ Split travel bills with friends. Log a spend, pick who paid and who it was for, 
 - **Google sign-in** via Supabase Auth
 - **Trips** with an emoji, dates, a settle-up currency (e.g. HKD) and exchange rates (e.g. 1 CNY = 1.08 HKD)
 - **Add expense:** amount + currency, description, category, **paid by** (tap a person), **split between** (tap people). Split **equally**, by **exact amounts** or by **shares**, with cent-exact rounding
+- **Refunds:** open an expense and enter the total refunded in its original currency, or tap **Full refund**. Trip spending and each person's share decrease proportionally, and recorded repayments count toward settle-up.
 - **Balances & settle up:** net balance per person and a minimal list of transfers. Tap **Paid** to record a repayment
 - **People:** add travellers who don't have an account yet. Share an invite link, and friends who sign in can claim their name so past expenses link to them
 - Filter expenses by person, export to CSV, dark mode
@@ -19,8 +20,8 @@ Split travel bills with friends. Log a spend, pick who paid and who it was for, 
 ### 1. Supabase
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. Apply the schema: open **SQL Editor**, paste `supabase/migrations/20261101000000_init.sql` and run it.
-   (Or with the CLI: `supabase link --project-ref <ref> && supabase db push`.)
+2. Apply the files in `supabase/migrations/` in filename order using the **SQL Editor**.
+   With the CLI, run `supabase link --project-ref <ref> && supabase db push`.
 3. **Google provider:** in Google Cloud Console create an OAuth client ID (type *Web application*) with the
    authorized redirect URI `https://<project-ref>.supabase.co/auth/v1/callback`.
    Then in Supabase go to **Authentication → Sign In / Providers → Google**, enable it and paste the client ID and secret.

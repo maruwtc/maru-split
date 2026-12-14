@@ -28,6 +28,8 @@ export interface ExpenseSplit {
   weight: number | null
   /** Set when this person has paid back their share of the expense. */
   settled_at?: string | null
+  /** Fraction already refunded when the repayment was recorded. */
+  settled_refund_ratio?: number | null
 }
 
 export interface Expense {
@@ -40,6 +42,8 @@ export interface Expense {
   fx_rate: number
   /** Final amount actually charged in the trip currency (e.g. bank statement). Overrides amount × fx_rate. */
   base_amount?: number | null
+  /** Cumulative merchant refund in the expense currency. */
+  refund_amount?: number
   paid_by: string
   split_mode: SplitMode
   spent_at: string

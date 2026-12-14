@@ -3,8 +3,9 @@
 import { formatDay } from "@/lib/date"
 import { Check, Receipt, StickyNote } from "lucide-react"
 import { MemberAvatar } from "@/components/member-avatar"
+import { expenseBalance } from "@/lib/balances"
 import { categoryById } from "@/lib/categories"
-import { baseTotal, formatMoney } from "@/lib/money"
+import { formatMoney, fromCents, netBaseTotal, toCents } from "@/lib/money"
 import type { Expense, Member, Trip } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -47,7 +48,7 @@ export function ExpenseList({
   return (
     <div className="space-y-5">
       {[...groups.entries()].map(([day, items]) => {
-        const dayTotal = items.reduce((s, e) => s + baseTotal(e), 0)
+        const dayTotal = items.reduce((s, e) => s + netBaseTotal(e), 0)
         return (
           <section key={day}>
             <div className="mb-2 flex items-baseline justify-between px-1 text-xs font-medium tracking-wide text-muted-foreground">
@@ -64,13 +65,23 @@ export function ExpenseList({
                 const iPaid = myMemberId === e.paid_by
                 const others = e.expense_splits.filter((s) => s.member_id !== e.paid_by)
                 const settledCount = others.filter((s) => s.settled_at).length
-                const allSettled = others.length > 0 && settledCount === others.length
+                const refund = Number(e.refund_amount ?? 0)
+                const netAmount = fromCents(toCents(Number(e.amount)) - toCents(refund))
+                const adjusted = refund > 0 || others.some((s) => s.settled_at && Number(s.settled_refund_ratio) > 0)
+                const outstanding = adjusted ? expenseBalance(e).splits : null
+                const allSettled = others.length > 0 && (outstanding
+                  ? outstanding.every((s) => s.memberId === e.paid_by || s.shareCents === s.paidBackCents)
+                  : settledCount === others.length)
                 // What's still outstanding for me on this expense.
-                const myNet = iPaid
-                  ? others.filter((s) => !s.settled_at).reduce((t, s) => t + Number(s.share), 0)
-                  : mySplit && !mySplit.settled_at
-                    ? -myShare
-                    : 0
+                const myNet = outstanding
+                  ? fromCents(outstanding.reduce((sum, s) => {
+                    if (s.memberId === e.paid_by) return sum
+                    if (iPaid) return sum + s.shareCents - s.paidBackCents
+                    return s.memberId === myMemberId ? s.paidBackCents - s.shareCents : sum
+                  }, 0))
+                  : iPaid
+                    ? others.filter((s) => !s.settled_at).reduce((t, s) => t + Number(s.share), 0)
+                    : mySplit && !mySplit.settled_at ? -myShare : 0
                 const isForeign = e.currency !== trip.base_currency
                 const isNote = Number(e.amount) === 0
                 return (
@@ -80,7 +91,7 @@ export function ExpenseList({
                       onClick={() => onSelect(e)}
                       className={cn(
                         "flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-muted/50 active:bg-muted md:px-4",
-                        allSettled && "opacity-60"
+                        allSettled && refund === 0 && "opacity-60"
                       )}
                     >
                       <span
@@ -103,11 +114,13 @@ export function ExpenseList({
                           ) : (
                           <span className="truncate">
                             {iPaid ? "You" : payer?.display_name ?? "Someone"} paid ·{" "}
-                            {settledCount > 0 && !allSettled
-                              ? `${settledCount}/${others.length} settled`
-                              : e.expense_splits.length === membersById.size
-                                ? "everyone"
-                                : `${e.expense_splits.length} ${e.expense_splits.length === 1 ? "person" : "people"}`}
+                            {refund > 0
+                              ? netAmount === 0 ? "Fully refunded" : `Refund ${formatMoney(refund, e.currency)}`
+                              : settledCount > 0 && settledCount < others.length
+                                ? `${settledCount}/${others.length} settled`
+                                : e.expense_splits.length === membersById.size
+                                  ? "everyone"
+                                  : `${e.expense_splits.length} ${e.expense_splits.length === 1 ? "person" : "people"}`}
                           </span>
                           )}
                         </span>
@@ -116,20 +129,20 @@ export function ExpenseList({
                         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Note</span>
                       ) : (
                       <span className="shrink-0 text-right">
-                        <span className="block font-semibold tabular-nums">{formatMoney(Number(e.amount), e.currency)}</span>
+                        <span className="block font-semibold tabular-nums">{formatMoney(netAmount, e.currency)}</span>
                         {allSettled ? (
                           <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-positive/15 px-2 py-0.5 text-[11px] font-medium text-positive">
                             <Check className="size-3" /> Settled
                           </span>
                         ) : myMemberId && Math.abs(myNet) >= 0.005 ? (
                           <span className={cn("block text-xs tabular-nums", myNet > 0 ? "text-positive" : "text-negative")}>
-                            {myNet > 0 ? "you lent " : "you owe "}
-                            {formatMoney(Math.abs(myNet), e.currency)}
+                            {myNet > 0 ? (adjusted ? "you are owed " : "you lent ") : "you owe "}
+                            {formatMoney(Math.abs(myNet), adjusted ? trip.base_currency : e.currency)}
                           </span>
                         ) : isForeign ? (
                           <span className="block text-xs tabular-nums text-muted-foreground">
                             {Number(e.base_amount) > 0 ? "" : "≈ "}
-                            {formatMoney(baseTotal(e), trip.base_currency)}
+                            {formatMoney(netBaseTotal(e), trip.base_currency)}
                           </span>
                         ) : myMemberId && !iPaid && myShare === 0 ? (
                           <span className="block text-xs text-muted-foreground">not involved</span>

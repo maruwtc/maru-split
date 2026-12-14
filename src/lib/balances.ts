@@ -1,5 +1,6 @@
 import type { Expense, Member, Settlement } from "./types"
-import { baseTotal, fromCents, toCents } from "./money"
+import { baseTotal, fromCents, netBaseCents, refundRatio, toCents } from "./money"
+import { computeShares } from "./split"
 
 export interface MemberBalance {
   memberId: string
@@ -41,6 +42,36 @@ function baseShares(e: Expense, totalCents: number) {
   return out
 }
 
+export function expenseBalance(e: Expense) {
+  const grossCents = toCents(baseTotal(e))
+  const ratio = refundRatio(e)
+  const totalCents = netBaseCents(grossCents, ratio)
+  const grossShares = baseShares(e, grossCents)
+  const memberIds = [...grossShares.keys()]
+  const weights = Object.fromEntries(grossShares)
+  const refunds = new Map<number, Record<string, number>>()
+
+  // Allocate the credit against the original rounded shares so a full refund zeros every share.
+  function shareAfterRefund(memberId: string, refundFraction: number) {
+    const grossShare = grossShares.get(memberId) ?? 0
+    if (refundFraction === 0) return grossShare
+    if (!refunds.has(refundFraction)) {
+      const refundCents = grossCents - netBaseCents(grossCents, refundFraction)
+      refunds.set(refundFraction, computeShares(fromCents(refundCents), "shares", memberIds, weights))
+    }
+    return grossShare - toCents(refunds.get(refundFraction)?.[memberId] ?? 0)
+  }
+
+  const splits = e.expense_splits.map((s) => ({
+    memberId: s.member_id,
+    shareCents: shareAfterRefund(s.member_id, ratio),
+    paidBackCents: s.settled_at && s.member_id !== e.paid_by
+      ? shareAfterRefund(s.member_id, Number(s.settled_refund_ratio ?? 0))
+      : 0,
+  }))
+  return { totalCents, splits }
+}
+
 export function computeBalances(
   members: Member[],
   expenses: Expense[],
@@ -56,16 +87,13 @@ export function computeBalances(
   }
 
   for (const e of expenses) {
-    const totalCents = toCents(baseTotal(e))
+    const { totalCents, splits } = expenseBalance(e)
     paid.set(e.paid_by, (paid.get(e.paid_by) ?? 0) + totalCents)
-    const shareCents = baseShares(e, totalCents)
-    for (const s of e.expense_splits) {
-      const c = shareCents.get(s.member_id) ?? 0
-      owed.set(s.member_id, (owed.get(s.member_id) ?? 0) + c)
-      // Share already paid back to the payer for this expense: cancel it out.
-      if (s.settled_at && s.member_id !== e.paid_by) {
-        adj.set(s.member_id, (adj.get(s.member_id) ?? 0) + c)
-        adj.set(e.paid_by, (adj.get(e.paid_by) ?? 0) - c)
+    for (const { memberId, shareCents, paidBackCents } of splits) {
+      owed.set(memberId, (owed.get(memberId) ?? 0) + shareCents)
+      if (paidBackCents > 0) {
+        adj.set(memberId, (adj.get(memberId) ?? 0) + paidBackCents)
+        adj.set(e.paid_by, (adj.get(e.paid_by) ?? 0) - paidBackCents)
       }
     }
   }

@@ -21,10 +21,31 @@ export function formatMoney(amount: number, currency: string, opts?: { signed?: 
   return amount < 0 && !opts?.signed ? "−" + s : s
 }
 
-/** An expense's value in the trip's base currency: statement amount if recorded, else amount × rate. */
-export function baseTotal(e: { amount: number | string; fx_rate: number | string; base_amount?: number | string | null }) {
+interface ExpenseAmounts {
+  amount: number | string
+  fx_rate: number | string
+  base_amount?: number | string | null
+  refund_amount?: number | string
+}
+
+/** The original charge in the trip currency. */
+export function baseTotal(e: ExpenseAmounts) {
   const b = Number(e.base_amount)
   return b > 0 ? b : Number(e.amount) * Number(e.fx_rate)
+}
+
+export function refundRatio(e: Pick<ExpenseAmounts, "amount" | "refund_amount">) {
+  return Number(e.amount) > 0 ? Number(e.refund_amount ?? 0) / Number(e.amount) : 0
+}
+
+export function netBaseCents(totalCents: number, ratio: number) {
+  return totalCents - Math.round(totalCents * ratio)
+}
+
+export function netBaseTotal(e: ExpenseAmounts) {
+  const ratio = refundRatio(e)
+  const total = baseTotal(e)
+  return ratio > 0 ? fromCents(netBaseCents(toCents(total), ratio)) : total
 }
 
 /** Rate to convert 1 unit of `currency` into the trip's base currency. */
